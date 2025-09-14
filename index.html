@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Clean the Park! 🌳🗑️</title>
+  <style>
+    :root{
+      --bg1:#8EC5FC; 
+      --bg2:#93ffac; 
+      --card: rgba(255,255,255,0.2);
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%;}
+    body{
+      margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, Noto Sans, "Apple Color Emoji","Segoe UI Emoji";
+      color: var(--text);
+      background: linear-gradient(180deg, var(--bg1), var(--bg2));
+      animation: gradientShift 18s ease infinite;
+      overflow:hidden;
+      user-select:none;
+    }
+    @keyframes gradientShift{
+      0%{background-position:0% 50%}
+      50%{background-position:100% 50%}
+      100%{background-position:0% 50%}
+    }
+
+    .wrap{
+      height:100dvh; width:100vw; display:grid; text-align:center; padding:24px; 
+    }
+
+    header{
+      text-align:center; text-shadow: 0 2px 6px rgba(0,0,0,.2);
+    }
+    h1{margin:.2rem 0 0; font-size: clamp(1.8rem, 3.8vw, 3rem);}
+    .sub{opacity:.85; font-size: .95rem}
+
+    #hud{
+      position: fixed;
+      top: 100px; left: 50%;
+      transform: translateX(-50%);
+      display: flex; gap: 10px; flex-wrap: nowrap;
+    }
+    .pill{
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      margin: 10px;
+      padding:10px 14px; border-radius: 999px; box-shadow: 0 10px 24px rgba(0,0,0,.08);
+    }
+    #message{min-width:160px}
+    #level{min-width:100px}
+
+    /* trash bin */
+    #bin{
+      position:fixed; right:18px; bottom:18px; font-size: 40px; line-height:1; width:84px; height:84px;
+      display:grid; place-items:center; cursor:grab; border-radius:24px;
+      backdrop-filter: blur(var(--blur)); -webkit-backdrop-filter: blur(var(--blur));
+      background: rgba(0,0,0,.15); border:1px solid rgba(255,255,255,.35);
+      box-shadow: 0 20px 40px rgba(0,0,0,.18), inset 0 2px 8px rgba(255,255,255,.25);
+      transition: transform .2s ease;
+    }
+    #bin.pop{ transform: scale(1.15); }
+
+    .trash{
+      position:fixed; top:50%; left:50%; transform: translate(-50%,-50%);
+      cursor: grab; user-select:none; transition: transform .12s ease; will-change: transform, left, top;
+      filter: drop-shadow(0 6px 14px rgba(0,0,0,.25));
+    }
+    .trash:active{ cursor:grabbing; }
+
+    #paw{
+      position:fixed; left:50%; top:50%; transform: translate(-50%,-50%) rotate(-12deg);
+      font-size:64px; pointer-events:none; opacity:0; transition: opacity .35s ease, transform .35s ease;
+      text-shadow:0 6px 18px rgba(0,0,0,.25);
+    }
+    #paw.show{ opacity:1; transform: translate(-50%,-50%) rotate(8deg) scale(1.05) }
+
+    /* Start overlay */
+    #startOverlay {
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.7);
+      display: flex; justify-content: center; align-items: center;
+      color: white; font-size: 2rem;
+      user-select: none; cursor: pointer;
+      z-index: 10000;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Clean the Park! 🌳🗑️</h1>
+      <div class="sub"></div>
+    </header>
+  </div>
+
+  <div id="hud">
+    <div id="message" class="pill">Click anywhere to start 🎵</div>
+    <div id="level" class="pill">Level: 1</div>
+    <div id="score" class="pill">Recycled: 0</div>
+  </div>
+
+  <!-- Bin -->
+  <div id="bin" aria-label="Trash bin" title="Drop trash here">🗑️</div>
+  <div id="paw">🐾</div>
+
+  <!-- Start Overlay -->
+  <div id="startOverlay">Click or tap anywhere to start 🎵</div>
+
+  <!-- 🎵 Sounds -->
+    <audio id="bgMusic" src="bg-music.wav" loop></audio>
+  <audio id="dropSound" src="drop.wav"></audio>
+  <audio id="levelSound" src="level.wav"></audio>
+  <script>
+    // game State 
+    const messageEl = document.getElementById('message');
+    const levelEl = document.getElementById('level');
+    const scoreEl = document.getElementById('score');
+    const binEl = document.getElementById('bin');
+    const pawEl = document.getElementById('paw');
+
+    const bgMusic = document.getElementById("bgMusic");
+    const dropSound = document.getElementById("dropSound");
+    const levelSound = document.getElementById("levelSound");
+
+    const trashTypes = ["💩","🍦","🧃","🥢","🥥","🍌","🥤","🍭","🤡","🥑","🍕"]; 
+
+    let level = 1;
+    let recycled = 0;
+    let trashCount = 3; 
+    let items = []; 
+    let started = false;
+
+    function paramsForLevel(l){
+      return {
+        minSize: Math.max(18, 36 - l*2),
+        maxSize: Math.max(28, 56 - l*3),
+        wiggleMag: Math.min(2 + l*0.4, 6),
+        escapeRadius: Math.max(60, 160 - l*6),
+        speed: Math.min(1.6 + l*0.12, 3.4)
+      }
+    }
+
+    function playCatch(){
+      dropSound.currentTime = 0;
+      dropSound.play();
+    }
+
+    const rand = (min,max)=> Math.random()*(max-min)+min;
+    const clamp=(v,min,max)=> Math.min(max, Math.max(min,v));
+
+    function placeWithin(el){
+      const vw = window.innerWidth, vh = window.innerHeight;
+      const size = parseFloat(getComputedStyle(el).fontSize);
+      const x = rand(size, vw - size*1.5);
+      const y = rand(size*2, vh - size*2.5);
+      el.style.left = x+"px";
+      el.style.top = y+"px";
+    }
+
+    function createTrash(num){
+      const p = paramsForLevel(level);
+      for(let i=0;i<num;i++){
+        const el = document.createElement('div');
+        el.className='trash';
+        el.textContent = trashTypes[Math.floor(Math.random()*trashTypes.length)];
+        const size = Math.round(rand(p.minSize, p.maxSize));
+        el.style.fontSize = size+"px";
+        placeWithin(el);
+        el.dataset.vx = rand(-p.speed,p.speed);
+        el.dataset.vy = rand(-p.speed,p.speed);
+        enableDrag(el);
+        enableCatch(el);
+        document.body.appendChild(el);
+        items.push(el);
+      }
+      updateHUD();
+    }
+
+    function enableCatch(el){
+      el.addEventListener('click', (e)=>{
+        el.style.transform = 'translate(-50%,-50%) scale(1.1)';
+        setTimeout(()=> el.style.transform = 'translate(-50%,-50%)', 100);
+      }, {passive:true});
+    }
+
+    function enableDrag(el){
+      let dragging=false; let offsetX=0, offsetY=0;
+      const down = (e)=>{
+        const pt = e.touches? e.touches[0]: e;
+        dragging=true; el.style.transition='none';
+        const rect = el.getBoundingClientRect();
+        offsetX = pt.clientX - rect.left; offsetY = pt.clientY - rect.top;
+        el.style.transform = 'translate(-50%,-50%) scale(1.06)';
+      }
+      const move = (e)=>{
+        if(!dragging) return;
+        const pt = e.touches? e.touches[0]: e;
+        const x = pt.clientX - offsetX + el.offsetWidth/2;
+        const y = pt.clientY - offsetY + el.offsetHeight/2;
+        el.style.left = x + 'px';
+        el.style.top = y + 'px';
+      }
+      const up = ()=>{
+        if(!dragging) return; dragging=false; el.style.transform = 'translate(-50%,-50%)'; el.style.transition='';
+        checkDrop(el);
+      }
+      el.addEventListener('mousedown', down);
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', up);
+
+      el.addEventListener('touchstart', down, {passive:true});
+      window.addEventListener('touchmove', move, {passive:false});
+      window.addEventListener('touchend', up);
+    }
+
+    function checkDrop(el){
+      const bin = binEl.getBoundingClientRect();
+      const it = el.getBoundingClientRect();
+      const overlap = !(it.right < bin.left || it.left > bin.right || it.bottom < bin.top || it.top > bin.bottom);
+      if(overlap){
+        playCatch();
+        binEl.classList.add('pop'); setTimeout(()=>binEl.classList.remove('pop'), 180);
+        el.remove();
+        items = items.filter(n=>n!==el);
+        recycled++;
+        message(`Nice catch! ♻️`);
+        updateHUD();
+        if(items.length===0){
+          levelUp();
+        }
+      }
+    }
+
+    function levelUp(){
+      level++; trashCount = Math.min(20, trashCount + 2);
+      levelSound.currentTime = 0;
+      levelSound.play();
+      message(`Level up! New trash incoming...`);
+      updateHUD();
+      setTimeout(()=> createTrash(trashCount), 600);
+    }
+
+    function updateHUD(){
+      levelEl.textContent = `Level: ${level}`;
+      scoreEl.textContent = `Recycled: ${recycled}`;
+    }
+
+    function message(text){
+      messageEl.textContent = text;
+    }
+
+    let mouse = {x: -9999, y:-9999};
+    window.addEventListener('mousemove', e=>{ mouse.x = e.clientX; mouse.y = e.clientY; });
+    window.addEventListener('touchmove', e=>{ const t=e.touches[0]; mouse.x=t.clientX; mouse.y=t.clientY; }, {passive:false});
+
+    function chaosLoop(){
+      const p = paramsForLevel(level);
+      for(const el of items){
+        const rect = el.getBoundingClientRect();
+        const cx = rect.left + rect.width/2; const cy = rect.top + rect.height/2;
+        const dx = cx - mouse.x; const dy = cy - mouse.y;
+        const dist = Math.hypot(dx,dy);
+
+        let vx = parseFloat(el.dataset.vx)||0; let vy = parseFloat(el.dataset.vy)||0;
+
+        if(dist < p.escapeRadius){
+          const awayX = dx / (dist||1); const awayY = dy / (dist||1);
+          vx += awayX * 0.5; vy += awayY * 0.5;
+        }
+
+        vx += (Math.random()-0.5) * (p.wiggleMag*0.04);
+        vy += (Math.random()-0.5) * (p.wiggleMag*0.04);
+
+        const sp = Math.hypot(vx,vy);
+        const maxSp = p.speed;
+        if(sp>maxSp){ vx = vx/sp*maxSp; vy = vy/sp*maxSp; }
+
+        let nx = rect.left + vx; let ny = rect.top + vy;
+      
+        if(nx < 0 || nx > window.innerWidth - rect.width){ vx*=-0.8; nx = clamp(nx, 0, window.innerWidth - rect.width); }
+        if(ny < 0 || ny > window.innerHeight - rect.height){ vy*=-0.8; ny = clamp(ny, 0, window.innerHeight - rect.height); }
+
+        el.style.left = (nx + rect.width/2) + 'px';
+        el.style.top = (ny + rect.height/2) + 'px';
+        el.dataset.vx = vx; el.dataset.vy = vy;
+      }
+
+      if(Math.random()<0.003 && items.length){
+        pawEl.classList.add('show');
+        setTimeout(()=> pawEl.classList.remove('show'), 450);
+        for(const el of items){ placeWithin(el); }
+      }
+
+      requestAnimationFrame(chaosLoop);
+    }
+
+    const overlay = document.getElementById('startOverlay');
+
+    function startGameWrapper() {
+      if(started) return;
+      started = true;
+      overlay.remove();
+      bgMusic.play().catch(()=>{});
+      message('Catch & drag trash into the bin!');
+      createTrash(trashCount);
+      chaosLoop();
+    }
+
+    overlay.addEventListener('click', startGameWrapper);
+    overlay.addEventListener('touchstart', startGameWrapper, {passive:true});
+  </script>
+</body>
+</html>
